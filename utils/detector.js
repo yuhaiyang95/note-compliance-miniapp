@@ -1,6 +1,6 @@
 /**
- * 纯前端合规检测引擎：DFA (Trie) 最长匹配 + 动态模板/导流黑话正则引擎
- * 完全运行在小程序客户端本地，0 后端开销，毫秒级响应
+ * 纯前端合规检测引擎：DFA (Trie) 最长匹配 + 动态模板/导流黑话正则引擎 + 云端热补丁支持
+ * 完全运行在小程序客户端本地，内置保底词库 + 远程静默增量更新
  */
 
 const { CATEGORIES, SLANG_EXPLAIN_MAP, SUGGEST_MAP } = require('../data/lexicon');
@@ -17,12 +17,19 @@ const LEVEL_META = {
   low: { label: '谨慎', badgeClass: 'badge-low', highlightClass: 'hl-low' }
 };
 
+const CATEGORY_NAME_MAP = CATEGORIES.reduce((acc, item) => {
+  acc[item.key] = { name: item.name, reason: item.reason, level: item.level };
+  return acc;
+}, Object.create(null));
+
 const REMOVABLE_CATEGORIES = {
   traffic_slang: true,
   illegal_trade: true
 };
 
 let cachedTrieRoot = null;
+let remoteAddedItems = [];
+let remoteBlockedSet = Object.create(null);
 
 function getDefaultSuggestion(categoryKey) {
   switch (categoryKey) {
@@ -67,8 +74,84 @@ function parseReplaceOptions(suggestText, categoryKey) {
   return { options, allowRemove };
 }
 
+function insertTrieWord(root, entry) {
+  const rawWord = entry.word;
+  if (!rawWord) return;
+  const lowerWord = rawWord.toLowerCase();
+  if (remoteBlockedSet[lowerWord]) return;
+
+  let node = root;
+  for (let k = 0; k < lowerWord.length; k++) {
+    const ch = lowerWord[k];
+    if (!node[ch]) {
+      node[ch] = Object.create(null);
+    }
+    node = node[ch];
+  }
+
+  if (entry.forceOverride || !node.$end || LEVEL_WEIGHT[entry.level] > LEVEL_WEIGHT[node.$end.level]) {
+    node.$end = {
+      word: rawWord,
+      categoryKey: entry.categoryKey,
+      categoryName: entry.categoryName,
+      level: entry.level,
+      reason: entry.reason,
+      suggest: entry.suggest,
+      replaceOptions: entry.replaceOptions,
+      allowRemove: entry.allowRemove
+    };
+  }
+}
+
 /**
- * 构建 DFA Trie 树（惰性初始化，全局仅构建一次）
+ * 应用来自云端的增量词库补丁（支持动态加词与紧急屏蔽误杀词，自动重建内存 Trie 树）
+ */
+function applyRemotePatches(patchItems) {
+  const added = [];
+  const blocked = Object.create(null);
+
+  if (Array.isArray(patchItems)) {
+    for (let i = 0; i < patchItems.length; i++) {
+      const p = patchItems[i];
+      if (!p || !p.word) continue;
+      const w = String(p.word).trim();
+      if (!w) continue;
+
+      if (p.action === 'remove') {
+        blocked[w.toLowerCase()] = true;
+      } else {
+        const catKey = p.categoryKey || 'traffic_slang';
+        const baseCat = CATEGORY_NAME_MAP[catKey] || {
+          name: '云端更新词库',
+          reason: '命中平台最新补充风控敏感词',
+          level: 'high'
+        };
+        const level = ['high', 'medium', 'low'].includes(p.level) ? p.level : baseCat.level;
+        const customSuggest = p.suggest || '';
+        const parsed = parseReplaceOptions(customSuggest, catKey);
+
+        added.push({
+          word: w,
+          categoryKey: catKey,
+          categoryName: p.categoryName || baseCat.name,
+          level,
+          reason: p.reason || baseCat.reason,
+          suggest: customSuggest || getDefaultSuggestion(catKey),
+          replaceOptions: parsed.options,
+          allowRemove: parsed.allowRemove,
+          forceOverride: true
+        });
+      }
+    }
+  }
+
+  remoteAddedItems = added;
+  remoteBlockedSet = blocked;
+  cachedTrieRoot = null; // 触发下次检测时惰性重建
+}
+
+/**
+ * 构建 DFA Trie 树
  */
 function getTrieRoot() {
   if (cachedTrieRoot) {
@@ -76,39 +159,32 @@ function getTrieRoot() {
   }
   const root = Object.create(null);
 
+  // 1. 写入内置基础词库
   for (let i = 0; i < CATEGORIES.length; i++) {
     const cat = CATEGORIES[i];
     const words = cat.words || [];
     for (let j = 0; j < words.length; j++) {
       const rawWord = words[j];
       if (!rawWord) continue;
-      const normalized = rawWord.toLowerCase();
-      let node = root;
-      for (let k = 0; k < normalized.length; k++) {
-        const ch = normalized[k];
-        if (!node[ch]) {
-          node[ch] = Object.create(null);
-        }
-        node = node[ch];
-      }
-      if (!node.$end || LEVEL_WEIGHT[cat.level] > LEVEL_WEIGHT[node.$end.level]) {
-        const customSuggest = SUGGEST_MAP[rawWord] || '';
-        const suggest = customSuggest || getDefaultSuggestion(cat.key);
-        const parsed = parseReplaceOptions(customSuggest, cat.key);
-        const specificReason = SLANG_EXPLAIN_MAP[rawWord] || cat.reason;
-
-        node.$end = {
-          word: rawWord,
-          categoryKey: cat.key,
-          categoryName: cat.name,
-          level: cat.level,
-          reason: specificReason,
-          suggest,
-          replaceOptions: parsed.options,
-          allowRemove: parsed.allowRemove
-        };
-      }
+      const customSuggest = SUGGEST_MAP[rawWord] || '';
+      const parsed = parseReplaceOptions(customSuggest, cat.key);
+      insertTrieWord(root, {
+        word: rawWord,
+        categoryKey: cat.key,
+        categoryName: cat.name,
+        level: cat.level,
+        reason: SLANG_EXPLAIN_MAP[rawWord] || cat.reason,
+        suggest: customSuggest || getDefaultSuggestion(cat.key),
+        replaceOptions: parsed.options,
+        allowRemove: parsed.allowRemove,
+        forceOverride: false
+      });
     }
+  }
+
+  // 2. 叠加云端热更新新增词库
+  for (let m = 0; m < remoteAddedItems.length; m++) {
+    insertTrieWord(root, remoteAddedItems[m]);
   }
 
   cachedTrieRoot = root;
@@ -116,7 +192,7 @@ function getTrieRoot() {
 }
 
 /**
- * 扫描 DFA 词库命中项（最长匹配优先，支持跳过中间空格与零宽字符防拆词绕过）
+ * 扫描 DFA 词库命中项（最长匹配优先）
  */
 function scanByDFA(text) {
   const root = getTrieRoot();
@@ -166,12 +242,11 @@ function scanByDFA(text) {
 }
 
 /**
- * 动态变体与数字承诺正则引擎（捕捉固定词库无法穷举的账号串、手机号、邮箱、动态数字夸大话术）
+ * 动态变体与数字承诺正则引擎
  */
 function scanByRegexRules(text) {
   const regexRules = [
     {
-      // 微信号 / 绿泡泡 / 企鹅号 + 后方跟随的账号串整句捕获
       pattern: /(?:(?:[加➕＋私戳留滴找]\s*(?:我|俺|个|下)?\s*(?:[vV薇威微徽]\s*[信xX号❤️💚💬]?|[wW][xX]|[wW]e[cC]hat|绿泡泡|地球号)|(?:[vV薇威微徽]\s*[信xX号❤️💚💬]|绿泡泡|地球号|企鹅号|扣扣号?))(?:\s*[:：号是]?\s*[a-zA-Z0-9_-]{4,24})?|(?:[vV][xX]|[wW][xX]|[wW]e[cC]hat|[qQ]{2})\s*[:：号]?\s*[a-zA-Z0-9_-]{5,24})/g,
       categoryKey: 'traffic_slang',
       categoryName: '站外导流黑话',
@@ -181,7 +256,6 @@ function scanByRegexRules(text) {
       allowRemove: true
     },
     {
-      // 邮箱地址及谐音邮箱（如 xxx@qq.com / 123456q艾特qq点com）
       pattern: /[a-zA-Z0-9._-]+(?:@|\s*艾特\s*)[a-zA-Z0-9_-]+(?:\.|\s*点\s*)(?:com|cn|net)/gi,
       categoryKey: 'traffic_slang',
       categoryName: '邮箱导流',
@@ -191,7 +265,6 @@ function scanByRegexRules(text) {
       allowRemove: true
     },
     {
-      // 中国大陆 11 位手机号（兼容空格、短横线、点号分隔）
       pattern: /(1[3-9]\d[\s.-]{0,2}\d{4}[\s.-]{0,2}\d{4})/g,
       boundaryDigitCheck: true,
       categoryKey: 'traffic_slang',
@@ -202,7 +275,6 @@ function scanByRegexRules(text) {
       allowRemove: true
     },
     {
-      // 外部网址链接
       pattern: /(?:https?:\/\/|www\.)[a-zA-Z0-9][-a-zA-Z0-9]{0,62}(?:\.[a-zA-Z0-9][-a-zA-Z0-9]{0,62})+(?:\/[^\s，。！？、）)]*)?/gi,
       categoryKey: 'traffic_slang',
       categoryName: '站外链接',
@@ -212,34 +284,30 @@ function scanByRegexRules(text) {
       allowRemove: true
     },
     {
-      // 动态减肥斤数承诺：如“7天瘦10斤”、“月瘦15斤”、“一周掉秤8斤”
       pattern: /(?:[一二三四五六七八九十百\d]+\s*[天周月]|半个月|一个月|一周)\s*(?:暴瘦|狂瘦|瘦了?|掉秤|减重|甩肉)\s*[一二三四五六七八九十百\d]+\s*(?:斤|kg|KG|公斤)/g,
-      categoryKey: 'health_diet',
+      categoryKey: 'beauty_health_warn',
       categoryName: '减肥量化承诺',
       level: 'high',
       reason: '具体时间+减重斤数属于平台严查的减肥功效夸大表述',
       suggest: '改为不带具体斤数承诺的运动饮食打卡记录'
     },
     {
-      // 动态速效护肤承诺：如“3天变白”、“5天淡斑”、“7天祛痘”
       pattern: /[1-9一二三四五六七]\s*天\s*(?:彻底|快速|迅速|立刻)?\s*(?:美白|变白|祛斑|淡斑|祛痘|去黑头|去眼袋|淡纹|换肤|生发)/g,
-      categoryKey: 'exaggerated_false',
+      categoryKey: 'beauty_health_warn',
       categoryName: '速效时间承诺',
       level: 'medium',
       reason: '短期天数搭配显著功效宣称易被判为夸大虚假宣传',
       suggest: '改为“坚持使用一段时间后状态有所改善”'
     },
     {
-      // 动态副业收益诱导：如“日入500+”、“月入3w+”、“日赚800”
       pattern: /(?:日入|日赚|月入|月赚|周入|躺赚)\s*(?:过|超)?\s*(?:\d+\s*[wW万千百➕+]+|[一二三四五六七八九十]+\s*[万千百])/g,
-      categoryKey: 'finance_sidehustle',
+      categoryKey: 'finance_superstition',
       categoryName: '收益数字诱导',
       level: 'medium',
       reason: '具体日入/月入金额承诺易触发副业导流与反诈风控限流',
       suggest: '弱化具体金额，改为技能方法与经验复盘'
     },
     {
-      // 100% 绝对化功效承诺变体
       pattern: /(?:100\s*%|百分百)\s*(?:有效|纯天然|成功|正品|治愈|美白|瘦身|无添加|不反弹|不过敏)/g,
       categoryKey: 'ad_extreme',
       categoryName: '绝对化承诺',
@@ -258,6 +326,9 @@ function scanByRegexRules(text) {
     let m;
     while ((m = rule.pattern.exec(text)) !== null) {
       const matchedStr = m[0];
+      if (remoteBlockedSet[matchedStr.toLowerCase()]) {
+        continue;
+      }
       const start = m.index;
       const end = start + matchedStr.length;
 
@@ -288,9 +359,6 @@ function scanByRegexRules(text) {
   return matches;
 }
 
-/**
- * 合并并消解重叠区间
- */
 function mergeMatches(rawMatches) {
   if (!rawMatches.length) return [];
 
@@ -326,9 +394,6 @@ function mergeMatches(rawMatches) {
   return resolved;
 }
 
-/**
- * 执行完整合规检测
- */
 function detectCompliance(content) {
   const startTime = Date.now();
   const text = typeof content === 'string' ? content : '';
@@ -445,5 +510,6 @@ function detectCompliance(content) {
 }
 
 module.exports = {
-  detectCompliance
+  detectCompliance,
+  applyRemotePatches
 };

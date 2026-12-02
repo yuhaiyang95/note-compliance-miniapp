@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { detectCompliance } = require('../utils/detector');
+const { detectCompliance, applyRemotePatches } = require('../utils/detector');
 
 console.log('开始执行【精准命中 + 防日常误杀】双轨单元测试...');
 
@@ -63,3 +63,27 @@ assert.ok(dynamicWords.includes('日入500+'));
 assert.ok(dynamicWords.includes('加我v信1281419236'));
 
 console.log('✅ 明确法规红线、专属引流黑话及动态数字模板全部精准捕获！');
+
+// ==================== 三、云端热补丁（新增词 + 紧急屏蔽误杀词）测试 ====================
+applyRemotePatches([
+  {
+    word: '小绿书搜',
+    action: 'add',
+    categoryKey: 'traffic_slang',
+    level: 'high',
+    reason: '云端热更新导流词'
+  },
+  {
+    word: '求点赞',
+    action: 'remove' // 模拟线上紧急屏蔽某个词不再报警
+  }
+]);
+
+const patchedRes = detectCompliance('去小绿书搜同款，求点赞～');
+const patchedWords = patchedRes.uniqueHits.map((h) => h.word);
+assert.ok(patchedWords.includes('小绿书搜'), '云端热更新 add 词条应立即生效');
+assert.ok(!patchedWords.includes('求点赞'), '云端热更新 remove 屏蔽词条应立即不再报错');
+
+// 恢复空补丁清理测试状态
+applyRemotePatches([]);
+console.log('✅ 云端增量热更新（动态加词 + 紧急屏蔽误杀词）测试通过！');
