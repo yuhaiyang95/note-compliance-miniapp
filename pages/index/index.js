@@ -1,8 +1,8 @@
 const { detectCompliance } = require('../../utils/detector');
 const { checkOCRSupport, recognizeImagesSequentially } = require('../../utils/ocr');
 
-const DEMO_NOTE_TEXT = `姐妹们必看神贴！这款熬夜面霜真的是全网第一好用，3天美白淡斑、消炎杀菌！
-同款在橙色软件都断货了，想拼单的绿泡泡：abc_888 拉你进👗，亲测半个月掉秤10斤，求点赞求收藏～`;
+const DEMO_NOTE_TEXT = `这款日本药妆面霜真的是全网第一好用，3天变白、消炎祛痘100%有效！
+同款在橙色软件都断货了，想拼单的绿泡泡：abc_888 拉你进👗，亲测半个月掉秤10斤，求点赞～`;
 
 Page({
   data: {

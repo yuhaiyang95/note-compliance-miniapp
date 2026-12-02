@@ -31,17 +31,13 @@ function getDefaultSuggestion(categoryKey) {
     case 'illegal_trade':
       return '删除违规交易、仿品黑话或管控品描述';
     case 'ad_extreme':
-      return '替换为客观描述或个人感受（如“很喜欢”、“常用款”）';
-    case 'medical_beauty':
-      return '改为日常护理感受（如“舒缓”、“改善状态”），避免医疗医美词';
-    case 'health_diet':
-      return '改为日常饮食运动记录，不宣称减肥或防病功效';
-    case 'finance_sidehustle':
-      return '弱化收益数字承诺，改为经验复盘或技能分享';
-    case 'superstition_anxiety':
-      return '删除算命改运等玄学断言，改为文化或心理话题交流';
-    case 'exaggerated_false':
-      return '弱化速效与绝对承诺，改为循序渐进的真实体验';
+      return '替换为客观描述或个人主观感受（如“很喜欢”、“常用款”）';
+    case 'medical_claim':
+      return '改为日常护理感受（如“舒缓”、“温和修护”），避免医疗与药妆词';
+    case 'beauty_health_warn':
+      return '带货推广建议弱化功效承诺；纯个人生活记录可忽略';
+    case 'finance_superstition':
+      return '弱化收益承诺或玄学断言，改为经验复盘或文化交流';
     case 'induce_clickbait':
       return '改为自然温和的交流语气，减少硬广促销感';
     default:
