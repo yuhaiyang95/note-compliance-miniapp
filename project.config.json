@@ -1,5 +1,5 @@
 {
-  "description": "纯前端零成本种草笔记合规检测小程序（DFA敏感词引擎 + VisionKit端侧OCR）",
+  "description": "种草笔记文案合规自查小程序（DFA敏感词引擎 + 导流变体正则 + 知晓云免费热更）",
   "packOptions": {
     "ignore": [
       {
