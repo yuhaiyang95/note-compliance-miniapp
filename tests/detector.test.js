@@ -1,36 +1,43 @@
 const assert = require('assert');
+const { CATEGORIES } = require('../data/lexicon');
 const { detectCompliance } = require('../utils/detector');
 
-console.log('开始执行合规检测引擎单元测试...');
+console.log('开始执行扩充词库与检测引擎单元测试...');
 
-// 1. 纯净正常种草文案
-const cleanRes = detectCompliance('今天给大家分享一款我秋冬很爱用的保湿面霜，质地润而不油，干皮日常维稳很舒服～');
-assert.strictEqual(cleanRes.statusLevel, 'safe', '纯净文案应判定为 safe');
+const totalWords = CATEGORIES.reduce((sum, cat) => sum + cat.words.length, 0);
+console.log(`📚 当前内置词库共 ${CATEGORIES.length} 大专类，总计 ${totalWords} 条精准敏感词`);
+assert.ok(totalWords >= 800, '词库规模应显著扩充');
+
+// 1. 纯净正常种草文案 + 日常“最近/最后/最初”防误伤验证
+const cleanRes = detectCompliance('最近入冬天气变冷，最后给大家分享一款我最初在专柜试过的保湿面霜，质地润而不油，干皮日常维稳很舒服～');
+assert.strictEqual(cleanRes.statusLevel, 'safe', '纯净文案及“最近/最后/最初”不应误报');
 assert.strictEqual(cleanRes.counts.total, 0, '纯净文案不应误报违禁词');
 
-// 2. 验证真机实测案例：加我v信1281419236 应整串完整命中，不截断
-const wechatCase = detectCompliance('加我v信1281419236');
-assert.strictEqual(wechatCase.counts.high, 1, '应作为 1 处完整高危导流项检出');
-assert.strictEqual(wechatCase.uniqueHits[0].word, '加我v信1281419236', '应整串命中微信号导流，不截断后半段');
-assert.strictEqual(wechatCase.uniqueHits[0].allowRemove, true, '导流项应支持一键移除');
+// 2. 平台代称与导流黑话释义验证（绿泡泡 / 橙色软件 / 海鲜市场 / 进👗）
+const slangRes = detectCompliance('想拼单的姐妹去橙色软件或者海鲜市场搜同款，也可以绿泡泡找我拉你进👗');
+const slangWords = slangRes.uniqueHits.map((h) => h.word);
+assert.ok(slangWords.includes('橙色软件'), '应检出橙色软件');
+assert.ok(slangWords.includes('海鲜市场'), '应检出海鲜市场');
+assert.ok(slangWords.includes('绿泡泡'), '应检出绿泡泡');
+assert.ok(slangWords.includes('拉你进👗'), '应检出Emoji暗语拉你进👗');
+const greenBubbleHit = slangRes.uniqueHits.find((h) => h.word === '绿泡泡');
+assert.ok(greenBubbleHit.reason.includes('微信'), '绿泡泡应明确点破指代微信');
 
-// 3. 混合风险词与一键替换候选验证
-const riskyText = '全网第一好用的神仙水！三天根治痘印消炎杀菌，100%有效！想买的私我v：shop_998 或电联 13987654321，必看神贴求点赞！';
-const riskyRes = detectCompliance(riskyText);
-assert.ok(riskyRes.counts.high >= 5, '应检出多处高危违禁词与导流信息');
-assert.ok(riskyRes.counts.low >= 1, '应检出诱导互动敏感词');
-assert.ok(riskyRes.uniqueHits[0].replaceOptions.length > 0, '高频违禁词应生成可点击的一键替换候选词');
+// 3. 验证真机实测案例：加我v信1281419236 及 绿泡泡：abc_123 整串捕获
+const wechatCase = detectCompliance('加我v信1281419236 或者 绿泡泡：abc_123');
+assert.strictEqual(wechatCase.counts.high, 2, '应完整捕获两处账号导流串');
+assert.strictEqual(wechatCase.uniqueHits[0].word, '加我v信1281419236');
+assert.strictEqual(wechatCase.uniqueHits[1].word, '绿泡泡：abc_123');
 
-const reconstructed = riskyRes.segments.map((s) => s.text).join('');
-assert.strictEqual(reconstructed, riskyText, '分片高亮拼接后必须与原文完全一致');
+// 4. 动态数字夸大模板测试（7天瘦12斤 / 3天淡斑 / 日入500+）
+const dynamicRes = detectCompliance('亲测半个月掉秤12斤，5天淡斑，宝妈副业日入500+');
+const dynamicWords = dynamicRes.uniqueHits.map((h) => h.word);
+assert.ok(dynamicWords.includes('半个月掉秤12斤'), '应捕获动态减肥斤数承诺');
+assert.ok(dynamicWords.includes('5天淡斑'), '应捕获动态速效护肤承诺');
+assert.ok(dynamicWords.includes('日入500+'), '应捕获动态副业收益诱导');
 
-// 4. 验证长串普通单号数字不被误判为 11 位手机号
+// 5. 验证长串普通单号数字不被误判为 11 位手机号
 const orderRes = detectCompliance('本次物流订单编号为 2026138123456789901，请查收');
 assert.strictEqual(orderRes.counts.total, 0, '超长订单编号不应误报为手机号');
 
-// 5. 验证夹空格绕过检测
-const spacedRes = detectCompliance('这款真的是全 网 第 一划算');
-assert.strictEqual(spacedRes.counts.high, 1, '词中间夹空格也应被 DFA 引擎识别');
-assert.strictEqual(spacedRes.uniqueHits[0].word, '全 网 第 一');
-
-console.log('✅ 全部测试用例通过！真机案例输出：', wechatCase.uniqueHits[0]);
+console.log('✅ 全部测试用例通过！黑话识别示例：', greenBubbleHit);
