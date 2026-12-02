@@ -1,259 +1,224 @@
-<view class="page-container">
-  <!-- 顶部价值栏 -->
-  <view class="hero-banner">
-    <view class="hero-title-row">
-      <text class="hero-title">笔记发布前 · 零成本合规体检</text>
-      <text class="hero-tag">纯本地离线</text>
-    </view>
-    <text class="hero-subtitle">DFA 敏感词库 + 导流暗语正则 + 端侧免费图片 OCR，文案不上传云端防洗稿</text>
-  </view>
-
-  <!-- 双模式切换 Tab -->
-  <view class="mode-tabs">
+<view class="page">
+  <!-- 顶部极简双模式切换 -->
+  <view class="top-tabs">
     <view
-      class="mode-tab {{activeTab === 'text' ? 'active' : ''}}"
+      class="tab-item {{activeTab === 'text' ? 'active' : ''}}"
       data-tab="text"
       bindtap="switchTab"
-    >
-      <text>📝 文案合规检测</text>
-    </view>
+    >文案检测</view>
     <view
-      class="mode-tab {{activeTab === 'image' ? 'active' : ''}}"
+      class="tab-item {{activeTab === 'image' ? 'active' : ''}}"
       data-tab="image"
       bindtap="switchTab"
-    >
-      <text>🖼️ 配图花字检测</text>
-    </view>
+    >配图检测</view>
   </view>
 
-  <!-- ==================== 模式一：文本检测 ==================== -->
-  <view wx:if="{{activeTab === 'text'}}">
-    <view class="card editor-card">
-      <view class="editor-toolbar">
-        <text class="section-label">标题与正文内容</text>
-        <view class="toolbar-actions">
-          <view class="mini-btn" bindtap="fillDemoText">填入示例</view>
-          <view class="mini-btn" bindtap="pasteFromClipboard">粘贴</view>
-          <view wx:if="{{inputText}}" class="mini-btn danger-text" bindtap="clearText">清空</view>
+  <!-- ==================== 模式一：文案检测 ==================== -->
+  <block wx:if="{{activeTab === 'text'}}">
+    <!-- 状态 A：输入/编辑态 -->
+    <view wx:if="{{!isReviewMode}}" class="card editor-card">
+      <view class="bar-row">
+        <text class="muted-meta">{{inputText.length}} / 5000</text>
+        <view class="action-group">
+          <view class="pill-btn primary-tint" bindtap="pasteAndCheck">粘贴并检测</view>
+          <view class="pill-btn" bindtap="fillDemoText">示例</view>
+          <view wx:if="{{inputText}}" class="pill-btn danger-tint" bindtap="clearText">清空</view>
         </view>
       </view>
 
       <textarea
-        class="note-textarea"
-        placeholder="请粘贴准备发布的笔记标题、正文及话题标签（支持最高 5000 字）..."
-        placeholder-class="textarea-placeholder"
+        class="editor-textarea"
+        placeholder="粘贴笔记标题与正文，一键定位违禁词与导流暗语..."
+        placeholder-class="placeholder-style"
         maxlength="5000"
         value="{{inputText}}"
         bindinput="onTextInput"
       />
 
-      <view class="editor-footer">
-        <text class="char-counter">{{inputText.length}} / 5000 字</text>
-        <view wx:if="{{inputText}}" class="copy-link" bindtap="copyCurrentText">复制当前文案</view>
-      </view>
-
-      <button class="primary-btn" bindtap="runTextCheck">立即检测合规性</button>
+      <button class="main-btn" bindtap="runTextCheck">开始检测</button>
     </view>
 
-    <!-- 文本检测结果区 -->
-    <view wx:if="{{textReport}}" class="report-section">
-      <!-- 评分总览卡 -->
-      <view class="card score-card status-{{textReport.statusLevel}}">
-        <view class="score-header">
-          <view class="score-circle">
-            <text class="score-num">{{textReport.score}}</text>
-            <text class="score-unit">合规分</text>
-          </view>
-          <view class="score-summary">
-            <text class="status-headline">{{textReport.statusText}}</text>
-            <text class="elapsed-tip">本地引擎耗时 {{textReport.elapsedMs}}ms · 共扫描 {{textReport.charCount}} 字</text>
-          </view>
-        </view>
-
-        <view class="stat-grid">
-          <view class="stat-item high">
-            <text class="stat-count">{{textReport.counts.high}}</text>
-            <text class="stat-label">高危必改</text>
-          </view>
-          <view class="stat-item medium">
-            <text class="stat-count">{{textReport.counts.medium}}</text>
-            <text class="stat-label">限流预警</text>
-          </view>
-          <view class="stat-item low">
-            <text class="stat-count">{{textReport.counts.low}}</text>
-            <text class="stat-label">谨慎使用</text>
-          </view>
-        </view>
-      </view>
-
-      <!-- 原文多色高亮定位 -->
-      <view class="card highlight-card">
-        <view class="card-header-row">
-          <text class="section-label">原文风险高亮定位</text>
-          <view class="legend-row">
-            <text class="legend-dot high">高危</text>
-            <text class="legend-dot medium">预警</text>
-            <text class="legend-dot low">谨慎</text>
-          </view>
-        </view>
-        <text class="tap-hint" wx:if="{{textReport.counts.total > 0}}">点击文中高亮词可查看风险说明与替换建议</text>
-
-        <view class="highlighted-content">
-          <block wx:for="{{textReport.segments}}" wx:key="id">
-            <text
-              wx:if="{{item.isHit}}"
-              class="hit-token {{item.highlightClass}}"
-              data-word="{{item.text}}"
-              data-category="{{item.categoryName}}"
-              data-level="{{item.levelLabel}}"
-              data-reason="{{item.reason}}"
-              data-suggest="{{item.suggest}}"
-              bindtap="onTapHighlightWord"
-            >{{item.text}}</text>
-            <text wx:else class="plain-token">{{item.text}}</text>
+    <!-- 状态 B：风险审阅态（首屏直出高亮与风险词） -->
+    <block wx:elif="{{textReport}}">
+      <!-- 1. 首屏顶栏：风险计数胶囊 + 操作按钮 -->
+      <view class="summary-bar status-{{textReport.statusLevel}}">
+        <view class="summary-left">
+          <block wx:if="{{textReport.counts.total === 0}}">
+            <text class="safe-pass-tag">✓ 合规通过，未发现敏感词</text>
+          </block>
+          <block wx:else>
+            <text wx:if="{{textReport.counts.high > 0}}" class="count-chip high">高危 {{textReport.counts.high}}</text>
+            <text wx:if="{{textReport.counts.medium > 0}}" class="count-chip medium">预警 {{textReport.counts.medium}}</text>
+            <text wx:if="{{textReport.counts.low > 0}}" class="count-chip low">谨慎 {{textReport.counts.low}}</text>
           </block>
         </view>
-      </view>
 
-      <!-- 风险词清单与修改建议 -->
-      <view wx:if="{{textReport.uniqueHits.length > 0}}" class="card hits-list-card">
-        <view class="card-header-row">
-          <text class="section-label">命中敏感词清单与建议（{{textReport.uniqueHits.length}} 项）</text>
-        </view>
-
-        <view class="hit-row" wx:for="{{textReport.uniqueHits}}" wx:key="word">
-          <view class="hit-row-top">
-            <view class="hit-word-wrap">
-              <text class="hit-badge {{item.badgeClass}}">{{item.levelLabel}}</text>
-              <text class="hit-word-text">「{{item.word}}」</text>
-              <text wx:if="{{item.count > 1}}" class="hit-count-tag">×{{item.count}}</text>
-            </view>
-            <text class="hit-cat-text">{{item.categoryName}}</text>
-          </view>
-          <text class="hit-reason">原因：{{item.reason}}</text>
-          <view class="hit-suggest-box">
-            <text class="suggest-prefix">建议调整：</text>
-            <text class="suggest-content">{{item.suggest}}</text>
-          </view>
+        <view class="summary-actions">
+          <view class="pill-btn" bindtap="enterEditMode">修改原文</view>
+          <view class="pill-btn primary-tint" bindtap="copyCurrentText">复制文案</view>
         </view>
       </view>
-    </view>
-  </view>
 
-  <!-- ==================== 模式二：配图/封面 OCR 检测 ==================== -->
-  <view wx:if="{{activeTab === 'image'}}">
-    <!-- 模拟器环境友好提示 -->
-    <view wx:if="{{!ocrEnv.supported}}" class="env-warning-card">
-      <text class="env-warning-title">💡 真机运行提示</text>
-      <text class="env-warning-desc">{{ocrEnv.message}}</text>
-    </view>
-
-    <view class="card image-picker-card">
-      <view class="card-header-row">
-        <text class="section-label">选择笔记封面图 / 配图（最多 9 张）</text>
-        <text wx:if="{{selectedImages.length > 0}}" class="mini-btn danger-text" bindtap="clearImages">清空全部</text>
+      <!-- 2. 首屏核心区：原文风险高亮定位 -->
+      <view class="card highlight-card">
+        <scroll-view scroll-y class="highlight-scroll">
+          <view class="highlighted-text">
+            <block wx:for="{{textReport.segments}}" wx:key="id">
+              <text
+                wx:if="{{item.isHit}}"
+                class="hit-mark {{item.highlightClass}} {{activeWord === item.text ? 'focused' : ''}}"
+                data-word="{{item.text}}"
+                bindtap="focusHitWord"
+              >{{item.text}}</text>
+              <text wx:else class="plain-text">{{item.text}}</text>
+            </block>
+          </view>
+        </scroll-view>
+        <view class="card-foot-bar">
+          <text class="foot-hint" bindtap="enterEditMode">轻触「修改原文」可手动编辑 · 共 {{textReport.charCount}} 字</text>
+          <text class="foot-reset" bindtap="clearText">重新检测新文案</text>
+        </view>
       </view>
-      <text class="helper-desc">很多笔记限流是因为封面大字或对比图内含有极限词、功效词或微信号。本功能调用微信端侧芯片算力离线提取图中文字，永久免费。</text>
 
-      <view class="image-grid">
-        <view class="image-item" wx:for="{{selectedImages}}" wx:key="*this">
-          <image
-            class="thumb-img"
-            src="{{item}}"
-            mode="aspectFill"
-            data-src="{{item}}"
-            bindtap="previewSelectedImage"
-          />
-          <view class="remove-img-btn" catchtap="removeImage" data-index="{{index}}">×</view>
-          <view class="img-index-tag">图 {{index + 1}}</view>
+      <!-- 3. 首屏下半区：精简风险清单与一键替换/删除 -->
+      <view wx:if="{{textReport.uniqueHits.length > 0}}" class="hits-panel">
+        <view class="panel-title-row">
+          <text class="panel-title">风险明细（{{textReport.uniqueHits.length}}）</text>
+          <text class="panel-tip">点击右侧绿标可一键替换原文</text>
         </view>
 
         <view
-          wx:if="{{selectedImages.length < 9}}"
-          class="image-add-box"
-          bindtap="chooseNoteImages"
+          wx:for="{{textReport.uniqueHits}}"
+          wx:key="word"
+          class="hit-item {{activeWord === item.word ? 'active-card' : ''}}"
         >
-          <text class="add-plus">+</text>
-          <text class="add-text">添加配图</text>
+          <view class="hit-main-line">
+            <view class="hit-left">
+              <text class="badge {{item.badgeClass}}">{{item.levelLabel}}</text>
+              <text class="hit-word">{{item.word}}</text>
+              <text wx:if="{{item.count > 1}}" class="hit-times">×{{item.count}}</text>
+              <text class="hit-cat">{{item.categoryName}}</text>
+            </view>
+
+            <!-- 一键删除（针对导流/手机号/链接） -->
+            <view
+              wx:if="{{item.allowRemove}}"
+              class="quick-op remove-op"
+              data-target="{{item.word}}"
+              data-replacement=""
+              bindtap="applyQuickReplace"
+            >一键移除</view>
+          </view>
+
+          <!-- 可一键点击的替换词胶囊 或 文字建议 -->
+          <view wx:if="{{item.replaceOptions.length > 0}}" class="replace-chips-row">
+            <text class="replace-label">可替为：</text>
+            <view
+              wx:for="{{item.replaceOptions}}"
+              wx:for-item="opt"
+              wx:key="*this"
+              class="quick-op replace-op"
+              data-target="{{item.word}}"
+              data-replacement="{{opt}}"
+              bindtap="applyQuickReplace"
+            >{{opt}}</view>
+          </view>
+          <text wx:else class="hit-sub-tip">{{item.reason}}（{{item.suggest}}）</text>
+        </view>
+      </view>
+    </block>
+  </block>
+
+  <!-- ==================== 模式二：配图检测 ==================== -->
+  <block wx:if="{{activeTab === 'image'}}">
+    <view wx:if="{{!ocrEnv.supported}}" class="notice-strip">
+      <text>{{ocrEnv.message}}</text>
+    </view>
+
+    <!-- 检测结果优先置顶展示（有结果时直接放在首屏第一位！） -->
+    <view wx:if="{{imageReports.length > 0}}" class="img-results-top">
+      <view class="summary-bar {{riskyImageCount > 0 ? 'status-danger' : 'status-safe'}}">
+        <view class="summary-left">
+          <text wx:if="{{riskyImageCount > 0}}" class="count-chip high">{{riskyImageCount}} 张配图含敏感词</text>
+          <text wx:else class="safe-pass-tag">✓ {{imageReports.length}} 张配图花字均合规</text>
+        </view>
+        <view class="summary-actions">
+          <view class="pill-btn" bindtap="chooseNoteImages">重选配图</view>
+          <view class="pill-btn danger-tint" bindtap="clearImages">清空</view>
         </view>
       </view>
 
-      <button
-        class="primary-btn"
-        loading="{{ocrRunning}}"
-        disabled="{{ocrRunning || selectedImages.length === 0}}"
-        bindtap="runImageOCRCheck"
-      >
-        {{ocrRunning ? ocrProgressText : '开始配图文字合规检测'}}
-      </button>
-    </view>
-
-    <!-- 配图检测结果列表 -->
-    <view wx:if="{{imageReports.length > 0}}" class="report-section">
-      <view class="card image-summary-banner">
-        <text class="section-label">配图检测结果（共扫描 {{imageReports.length}} 张，异常 {{riskyImageCount}} 张）</text>
-      </view>
-
-      <view class="card img-report-card" wx:for="{{imageReports}}" wx:key="index">
-        <view class="img-report-header">
+      <view class="card img-result-card" wx:for="{{imageReports}}" wx:key="index">
+        <view class="img-card-head">
           <image
-            class="report-mini-thumb"
+            class="mini-thumb"
             src="{{item.imagePath}}"
             mode="aspectFill"
             data-src="{{item.imagePath}}"
             bindtap="previewSelectedImage"
           />
-          <view class="img-report-meta">
-            <view class="img-title-line">
-              <text class="img-title">配图 {{item.index + 1}}</text>
-              <text wx:if="{{!item.hasText}}" class="status-pill neutral">未检出花字</text>
-              <text wx:elif="{{item.report.counts.total === 0}}" class="status-pill safe">合规通过</text>
-              <text wx:elif="{{item.report.counts.high > 0}}" class="status-pill danger">含高危词 ({{item.report.counts.high}})</text>
-              <text wx:else class="status-pill warning">含敏感词 ({{item.report.counts.total}})</text>
+          <view class="img-head-info">
+            <view class="img-head-row">
+              <text class="img-name">图 {{item.index + 1}}</text>
+              <text wx:if="{{!item.hasText}}" class="tag-state neutral">无文字</text>
+              <text wx:elif="{{item.report.counts.total === 0}}" class="tag-state safe">合规</text>
+              <text wx:elif="{{item.report.counts.high > 0}}" class="tag-state danger">高危 {{item.report.counts.high}}</text>
+              <text wx:else class="tag-state warning">敏感 {{item.report.counts.total}}</text>
             </view>
-            <text class="img-sub-status">
-              {{item.hasText ? item.report.statusText : '画面中未识别到明显文字内容'}}
+            <text wx:if="{{item.hasText && item.report.counts.total > 0}}" class="img-hit-brief">
+              命中：{{item.hitSummary}}
             </text>
+            <text wx:elif="{{item.hasText}}" class="img-hit-brief safe-text">图中文字未见违禁词</text>
+            <text wx:else class="img-hit-brief">未检出明显花字</text>
           </view>
         </view>
 
-        <!-- 提取出的文字高亮展示 -->
-        <view wx:if="{{item.hasText}}" class="ocr-text-box">
-          <view class="ocr-box-header">
-            <text class="ocr-box-label">图中提取文字：</text>
-            <text class="copy-link" data-text="{{item.text}}" bindtap="sendOCRTextToEditor">转入文案页精修</text>
-          </view>
-          <view class="highlighted-content compact">
+        <view wx:if="{{item.hasText}}" class="img-ocr-detail">
+          <view class="highlighted-text compact">
             <block wx:for="{{item.report.segments}}" wx:for-item="seg" wx:key="id">
-              <text
-                wx:if="{{seg.isHit}}"
-                class="hit-token {{seg.highlightClass}}"
-                data-word="{{seg.text}}"
-                data-category="{{seg.categoryName}}"
-                data-level="{{seg.levelLabel}}"
-                data-reason="{{seg.reason}}"
-                data-suggest="{{seg.suggest}}"
-                bindtap="onTapHighlightWord"
-              >{{seg.text}}</text>
-              <text wx:else class="plain-token">{{seg.text}}</text>
+              <text wx:if="{{seg.isHit}}" class="hit-mark {{seg.highlightClass}}">{{seg.text}}</text>
+              <text wx:else class="plain-text">{{seg.text}}</text>
             </block>
           </view>
-
-          <!-- 该图命中的违规词简要建议 -->
-          <view wx:if="{{item.report.uniqueHits.length > 0}}" class="img-hits-mini-list">
-            <view class="mini-hit-item" wx:for="{{item.report.uniqueHits}}" wx:for-item="hit" wx:key="word">
-              <text class="hit-badge {{hit.badgeClass}}">{{hit.levelLabel}}</text>
-              <text class="mini-hit-word">「{{hit.word}}」</text>
-              <text class="mini-hit-suggest">→ {{hit.suggest}}</text>
-            </view>
+          <view class="ocr-foot-right">
+            <text class="link-btn" data-text="{{item.text}}" bindtap="sendOCRTextToEditor">转入文案页修改 →</text>
           </view>
         </view>
       </view>
     </view>
-  </view>
 
-  <!-- 底部安全隐私背书 -->
-  <view class="footer-note">
-    <text>🔒 100% 运行于手机本地内存，无后端服务器，绝不收集或留存您的原创笔记草稿</text>
-  </view>
+    <!-- 选图面板（未出结果时作为主视图；已出结果时收在下方方便增删） -->
+    <view class="card picker-card" wx:if="{{imageReports.length === 0}}">
+      <view class="bar-row">
+        <text class="muted-meta">选择封面或配图（{{selectedImages.length}}/9）· 本地离线识别</text>
+        <text wx:if="{{selectedImages.length > 0}}" class="pill-btn danger-tint" bindtap="clearImages">清空</text>
+      </view>
+
+      <view class="img-grid">
+        <view class="grid-cell" wx:for="{{selectedImages}}" wx:key="*this">
+          <image
+            class="cell-img"
+            src="{{item}}"
+            mode="aspectFill"
+            data-src="{{item}}"
+            bindtap="previewSelectedImage"
+          />
+          <view class="del-badge" catchtap="removeImage" data-index="{{index}}">×</view>
+        </view>
+        <view wx:if="{{selectedImages.length < 9}}" class="grid-add" bindtap="chooseNoteImages">
+          <text class="plus-icon">+</text>
+          <text class="plus-label">选配图</text>
+        </view>
+      </view>
+
+      <button
+        class="main-btn"
+        loading="{{ocrRunning}}"
+        disabled="{{ocrRunning || selectedImages.length === 0}}"
+        bindtap="runImageOCRCheck"
+      >{{ocrRunning ? ocrProgressText : '检测图中文字'}}</button>
+    </view>
+  </block>
+
+  <view class="privacy-foot">纯本地离线检测 · 草稿不上传服务器</view>
 </view>

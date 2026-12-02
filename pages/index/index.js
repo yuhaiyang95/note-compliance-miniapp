@@ -1,15 +1,16 @@
 const { detectCompliance } = require('../../utils/detector');
 const { checkOCRSupport, recognizeImagesSequentially } = require('../../utils/ocr');
 
-const DEMO_NOTE_TEXT = `姐妹们必看神贴！这款熬夜修护面霜真的是全网第一好用，绝对是敏肌天花板级救星！
-我之前换季泛红长痘，用它三天就彻底消炎杀菌、根治了反复烂脸，瞬间美白提亮，100%有效而且零副作用！
-现在品牌方骨折价清仓，无效退款！想拿内部渠道优惠的姐妹赶紧加V：abc_88888 或者打 13812345678 找我领福利，觉得有用记得一键三连求点赞求收藏哦～`;
+const DEMO_NOTE_TEXT = `姐妹们必看神贴！这款熬夜面霜真的是全网第一好用，三天就能彻底消炎杀菌、根治烂脸，100%有效！
+想拿内部优惠的赶紧加我v信1281419236 领福利，记得一键三连求点赞哦～`;
 
 Page({
   data: {
-    activeTab: 'text', // 'text' | 'image'
+    activeTab: 'text',
     inputText: '',
+    isReviewMode: false,
     textReport: null,
+    activeWord: '',
 
     ocrEnv: {
       supported: true,
@@ -24,8 +25,7 @@ Page({
   },
 
   onLoad() {
-    const ocrEnv = checkOCRSupport();
-    this.setData({ ocrEnv });
+    this.setData({ ocrEnv: checkOCRSupport() });
   },
 
   switchTab(e) {
@@ -34,10 +34,15 @@ Page({
     this.setData({ activeTab: tab });
   },
 
-  // ==================== 文本合规检测交互 ====================
+  // ==================== 文案检测与一键改词 ====================
   onTextInput(e) {
+    this.setData({ inputText: e.detail.value || '' });
+  },
+
+  enterEditMode() {
     this.setData({
-      inputText: e.detail.value || ''
+      isReviewMode: false,
+      activeWord: ''
     });
   },
 
@@ -45,11 +50,13 @@ Page({
     const report = detectCompliance(DEMO_NOTE_TEXT);
     this.setData({
       inputText: DEMO_NOTE_TEXT,
-      textReport: report
+      textReport: report,
+      isReviewMode: true,
+      activeWord: report.uniqueHits.length ? report.uniqueHits[0].word : ''
     });
   },
 
-  pasteFromClipboard() {
+  pasteAndCheck() {
     wx.getClipboardData({
       success: (res) => {
         const clip = (res.data || '').trim();
@@ -61,7 +68,9 @@ Page({
         const report = detectCompliance(clippedText);
         this.setData({
           inputText: clippedText,
-          textReport: report
+          textReport: report,
+          isReviewMode: true,
+          activeWord: report.uniqueHits.length ? report.uniqueHits[0].word : ''
         });
       }
     });
@@ -70,7 +79,9 @@ Page({
   clearText() {
     this.setData({
       inputText: '',
-      textReport: null
+      textReport: null,
+      isReviewMode: false,
+      activeWord: ''
     });
   },
 
@@ -79,7 +90,7 @@ Page({
     wx.setClipboardData({
       data: this.data.inputText,
       success: () => {
-        wx.showToast({ title: '已复制到剪贴板', icon: 'success' });
+        wx.showToast({ title: '已复制文案', icon: 'success' });
       }
     });
   },
@@ -87,26 +98,42 @@ Page({
   runTextCheck() {
     const content = (this.data.inputText || '').trim();
     if (!content) {
-      wx.showToast({ title: '请先输入或粘贴笔记文案', icon: 'none' });
+      wx.showToast({ title: '请先输入或粘贴文案', icon: 'none' });
       return;
     }
     const report = detectCompliance(this.data.inputText);
-    this.setData({ textReport: report });
-  },
-
-  onTapHighlightWord(e) {
-    const { word, category, level, reason, suggest } = e.currentTarget.dataset;
-    wx.showModal({
-      title: `${level}：「${word}」`,
-      content: `分类：${category}\n\n风险原因：${reason}\n\n修改建议：${suggest}`,
-      showCancel: false,
-      confirmText: '知道了'
+    this.setData({
+      textReport: report,
+      isReviewMode: true,
+      activeWord: report.uniqueHits.length ? report.uniqueHits[0].word : ''
     });
   },
 
-  // ==================== 配图端侧 VisionKit OCR 检测 ====================
+  focusHitWord(e) {
+    const word = e.currentTarget.dataset.word || '';
+    this.setData({ activeWord: word });
+  },
+
+  applyQuickReplace(e) {
+    const { target, replacement } = e.currentTarget.dataset;
+    if (!target) return;
+    const nextText = (this.data.inputText || '').split(target).join(replacement || '');
+    const report = detectCompliance(nextText);
+    this.setData({
+      inputText: nextText,
+      textReport: report,
+      activeWord: report.uniqueHits.length ? report.uniqueHits[0].word : ''
+    });
+    wx.showToast({
+      title: replacement ? `已替为「${replacement}」` : '已移除该词',
+      icon: 'none'
+    });
+  },
+
+  // ==================== 配图检测（异常优先排序，首屏直见风险） ====================
   chooseNoteImages() {
-    const remain = 9 - this.data.selectedImages.length;
+    const currentList = this.data.imageReports.length > 0 ? [] : this.data.selectedImages;
+    const remain = 9 - currentList.length;
     if (remain <= 0) return;
 
     wx.chooseMedia({
@@ -118,7 +145,7 @@ Page({
         const newPaths = (res.tempFiles || []).map((f) => f.tempFilePath).filter(Boolean);
         if (!newPaths.length) return;
         this.setData({
-          selectedImages: this.data.selectedImages.concat(newPaths),
+          selectedImages: currentList.concat(newPaths),
           imageReports: [],
           riskyImageCount: 0
         });
@@ -171,9 +198,7 @@ Page({
 
     this.setData({
       ocrRunning: true,
-      ocrProgressText: `正在识别 (1/${this.data.selectedImages.length})...`,
-      imageReports: [],
-      riskyImageCount: 0
+      ocrProgressText: `识别中 (${1}/${this.data.selectedImages.length})...`
     });
 
     try {
@@ -181,7 +206,7 @@ Page({
         this.data.selectedImages,
         (current, total) => {
           this.setData({
-            ocrProgressText: `正在识别 (${current}/${total})...`
+            ocrProgressText: `识别中 (${current}/${total})...`
           });
         }
       );
@@ -190,7 +215,8 @@ Page({
       const reports = rawResults.map((item) => {
         const hasText = Boolean(item.text && item.text.trim());
         const report = hasText ? detectCompliance(item.text) : null;
-        if (report && report.counts.total > 0) {
+        const hitWords = report ? report.uniqueHits.map((h) => h.word) : [];
+        if (hitWords.length > 0) {
           riskyCount += 1;
         }
         return {
@@ -198,9 +224,14 @@ Page({
           imagePath: item.imagePath,
           hasText,
           text: item.text,
-          report
+          report,
+          hitSummary: hitWords.join('、'),
+          sortScore: report ? report.counts.high * 100 + report.counts.total : -1
         };
       });
+
+      // 有风险的图片优先排在首屏顶部
+      reports.sort((a, b) => b.sortScore - a.sortScore || a.index - b.index);
 
       this.setData({
         ocrRunning: false,
@@ -214,8 +245,8 @@ Page({
         ocrProgressText: ''
       });
       wx.showModal({
-        title: '配图识别提示',
-        content: (err && err.message) || '端侧 OCR 识别未能完成，请在手机微信真机环境下重试',
+        title: '识别提示',
+        content: (err && err.message) || '端侧识别未完成，请在真机重试',
         showCancel: false
       });
     }
@@ -228,8 +259,10 @@ Page({
     this.setData({
       activeTab: 'text',
       inputText: text,
-      textReport: report
+      textReport: report,
+      isReviewMode: true,
+      activeWord: report.uniqueHits.length ? report.uniqueHits[0].word : ''
     });
-    wx.pageScrollTo({ scrollTop: 0, duration: 200 });
+    wx.pageScrollTo({ scrollTop: 0, duration: 150 });
   }
 });
